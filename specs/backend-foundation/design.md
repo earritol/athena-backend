@@ -6,7 +6,7 @@
 |-------|-------|
 | Module | Backend Foundation |
 | Project | Athena |
-| Version | 1.0 |
+| Version | 2.0 |
 | Status | Draft |
 | Owner | Athena Development Team |
 | Last Updated | July 2026 |
@@ -17,90 +17,141 @@
 
 ## Design Philosophy
 
-The Backend Foundation implements a Hexagonal Architecture (Ports and Adapters) within a Modular Monolith structure. Business logic remains isolated from infrastructure concerns through explicit port interfaces and adapter implementations.
+The Backend Foundation establishes the technical substrate upon which every Athena business module operates. It owns no trading logic. Its single purpose is to provide a secure, observable, and extensible platform that future modules consume without modification.
 
-## Architectural Style
+The design follows Hexagonal Architecture within a Modular Monolith, ensuring that:
 
-- **Pattern**: Hexagonal Architecture (Ports and Adapters)
-- **Structure**: Modular Monolith
-- **Communication**: Synchronous REST for external clients, internal event bus for cross-module communication
-- **Framework**: NestJS
-- **Language**: TypeScript (strict mode)
-- **ORM**: Drizzle ORM
-- **Database**: PostgreSQL
-- **Cache**: Redis
+- Business logic is completely decoupled from infrastructure.
+- External dependencies are accessed exclusively through abstract port interfaces.
+- Any adapter can be replaced without impacting the rest of the system.
+- The platform is testable at every layer in isolation.
 
-## Guiding Principles
+## Architectural Constraints
 
-- Domain logic has zero infrastructure dependencies.
-- Every external dependency is accessed through a port interface.
-- Adapters are replaceable without affecting business rules.
-- Each module owns its own data and exposes behavior through well-defined APIs.
-- Configuration is validated at startup; runtime is immutable.
-- Every request is traceable end-to-end.
+| Constraint | Rationale | Reference |
+|------------|-----------|-----------|
+| Modular Monolith | Single developer, single deployment target, low complexity | ADR-001 |
+| Hexagonal Architecture | Multiple external providers, testability, adapter replacement | ADR-002 |
+| PostgreSQL persistence | Transactional consistency, relational model | ADR-003 |
+| Redis caching | Low-latency market data access, reduced DB load | ADR-004 |
+| Drizzle ORM | Type-safe SQL, lightweight runtime, query transparency | ADR-005 |
+| Docker Compose deployment | Single VM, low operational overhead | ADR-006 |
+
+## Technology Selection
+
+| Concern | Technology | Selection Criteria |
+|---------|-----------|-------------------|
+| Language | TypeScript (strict) | Type safety, ecosystem, single language for full-stack |
+| Runtime | Node.js 20+ | Non-blocking I/O, ARM support for Oracle Cloud |
+| Framework | NestJS | Mature DI container, guards/pipes/interceptors pipeline, modular |
+| ORM | Drizzle ORM | SQL transparency, type-safe, lightweight (ADR-005) |
+| Database | PostgreSQL 15+ | ACID, JSON support, proven reliability (ADR-003) |
+| Cache | Redis 7+ (ioredis client) | Sub-millisecond reads, pub/sub for future events (ADR-004) |
+| Authentication | JWT (asymmetric-ready) | Stateless, scalable, standard |
+| Hashing | bcrypt | Industry standard, configurable cost factor |
+| Validation | class-validator | Declarative, composable, framework-integrated |
+| Logging | Pino | Fastest structured JSON logger for Node.js |
+| API Documentation | OpenAPI 3.0 | Interactive, auto-generated, industry standard |
+| Testing | Jest + Supertest | Unit + E2E, wide community support |
+| Containers | Docker + Docker Compose | Reproducible environments, simple orchestration |
 
 ---
 
 # 2. Module Responsibilities
 
-The Backend Foundation provides cross-cutting platform capabilities consumed by all future modules.
+The Backend Foundation is a horizontal platform layer consumed by all vertical business modules.
 
-| Responsibility | Description |
-|----------------|-------------|
-| Application Bootstrap | Initialize the application, validate configuration, establish infrastructure connections |
-| Configuration | Load, validate, and expose environment-based configuration |
-| Authentication | Verify user identity, issue tokens, manage sessions |
-| Authorization Foundation | Provide guards and decorators for protecting resources |
-| Health Monitoring | Expose health status of the application and its dependencies |
-| Request Validation | Validate incoming payloads before processing |
-| Error Handling | Normalize all errors into standardized API responses |
-| Logging | Produce structured, correlated logs for every operation |
-| Persistence Foundation | Provide database connectivity, schema management, and repository patterns |
-| Cache Foundation | Provide distributed cache connectivity and access patterns |
-| API Documentation | Generate interactive OpenAPI documentation |
+| Responsibility | Description | Consumers |
+|----------------|-------------|-----------|
+| Application Bootstrap | Initialize process, validate configuration, establish connections, register middleware | All modules |
+| Configuration Management | Load, validate, freeze environment-based settings | All modules |
+| Authentication | Verify identity, issue/validate tokens | All protected endpoints |
+| Authorization Foundation | Guards, decorators, user-context propagation | All business modules |
+| Health Monitoring | Report liveness/readiness of platform and dependencies | Operations, load balancers |
+| Request Validation | Validate shape, type, and constraints of incoming payloads | All controllers |
+| Error Handling | Normalize exceptions into consistent API responses | All modules |
+| Structured Logging | Produce correlated JSON logs for every operation | All modules |
+| Persistence Foundation | Database connectivity, connection pooling, schema management | All modules requiring storage |
+| Cache Foundation | Distributed cache connectivity and access patterns | All modules requiring caching |
+| API Documentation | Auto-generated interactive OpenAPI specification | External clients, QA |
+
+## Explicit Non-Responsibilities
+
+The Backend Foundation does NOT:
+
+- Contain any football, market, or trading logic.
+- Define business-specific domain events.
+- Implement external provider integrations (Matchbook, APWin).
+- Manage positions, strategies, or risk.
+- Provide dashboard or notification features.
 
 ---
 
-# 3. Internal Components
+# 3. Hexagonal Architecture Layers
+
+## Layer Diagram
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        External Clients                              │
-│                  (Dashboard, CLI, Mobile)                            │
-└────────────────────────────┬────────────────────────────────────────┘
-                             │ HTTP/REST
-┌────────────────────────────▼────────────────────────────────────────┐
-│                      DRIVING ADAPTERS                                │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐  │
-│  │ Auth         │  │ Health       │  │ API Documentation        │  │
-│  │ Controller   │  │ Controller   │  │ (Swagger)                │  │
-│  └──────┬───────┘  └──────┬───────┘  └──────────────────────────┘  │
-└─────────┼──────────────────┼────────────────────────────────────────┘
-          │                  │
-┌─────────▼──────────────────▼────────────────────────────────────────┐
-│                      APPLICATION LAYER                               │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐  │
-│  │ Auth         │  │ Health       │  │ Config                   │  │
-│  │ Service      │  │ Service      │  │ Service                  │  │
-│  └──────┬───────┘  └──────┬───────┘  └──────────────────────────┘  │
-└─────────┼──────────────────┼────────────────────────────────────────┘
-          │                  │
-┌─────────▼──────────────────▼────────────────────────────────────────┐
-│                      DOMAIN LAYER                                    │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐  │
-│  │ User         │  │ Token        │  │ Credential               │  │
-│  │ Entity       │  │ Value Object │  │ Value Object             │  │
-│  └──────────────┘  └──────────────┘  └──────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────┘
-          │                  │
-┌─────────▼──────────────────▼────────────────────────────────────────┐
-│                      DRIVEN ADAPTERS                                 │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐  │
-│  │ PostgreSQL   │  │ Redis        │  │ Bcrypt                   │  │
-│  │ Adapter      │  │ Adapter      │  │ Adapter                  │  │
-│  └──────────────┘  └──────────────┘  └──────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│                          EXTERNAL CLIENTS                                 │
+│              (Dashboard · CLI · Mobile · Automation Scripts)              │
+└──────────────────────────────────┬───────────────────────────────────────┘
+                                   │ HTTP / REST
+┌──────────────────────────────────▼───────────────────────────────────────┐
+│                          DRIVING ADAPTERS                                 │
+│                                                                          │
+│   ┌─────────────┐  ┌─────────────┐  ┌────────────────┐  ┌───────────┐  │
+│   │    Auth     │  │   Health    │  │      API       │  │  Global   │  │
+│   │ Controller  │  │ Controller  │  │ Documentation  │  │  Guards   │  │
+│   └──────┬──────┘  └──────┬──────┘  └────────────────┘  └───────────┘  │
+└──────────┼─────────────────┼────────────────────────────────────────────┘
+           │                 │
+┌──────────▼─────────────────▼────────────────────────────────────────────┐
+│                       APPLICATION LAYER                                   │
+│                                                                          │
+│   ┌─────────────┐  ┌─────────────┐  ┌────────────────────────────────┐  │
+│   │    Auth     │  │   Health    │  │      Configuration             │  │
+│   │   Service   │  │   Service   │  │        Service                 │  │
+│   └──────┬──────┘  └──────┬──────┘  └────────────────────────────────┘  │
+└──────────┼─────────────────┼────────────────────────────────────────────┘
+           │                 │
+┌──────────▼─────────────────▼────────────────────────────────────────────┐
+│                        DOMAIN LAYER                                       │
+│                                                                          │
+│   ┌─────────────┐  ┌─────────────┐  ┌────────────────────────────────┐  │
+│   │    User     │  │   Token     │  │      Port Interfaces           │  │
+│   │   Entity    │  │ Value Obj.  │  │  (Repository, Token, Hash)     │  │
+│   └─────────────┘  └─────────────┘  └────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────┘
+           │                 │
+┌──────────▼─────────────────▼────────────────────────────────────────────┐
+│                       DRIVEN ADAPTERS                                     │
+│                                                                          │
+│   ┌─────────────┐  ┌─────────────┐  ┌────────────────────────────────┐  │
+│   │ PostgreSQL  │  │    Redis    │  │     Cryptographic Hashing      │  │
+│   │  Adapter    │  │   Adapter   │  │         Adapter                │  │
+│   └─────────────┘  └─────────────┘  └────────────────────────────────┘  │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
+
+## Layer Rules
+
+| Layer | Allowed Dependencies | Forbidden Dependencies |
+|-------|---------------------|----------------------|
+| Domain | None (pure TypeScript) | Framework, ORM, cache client, crypto libraries |
+| Application | Domain layer only | Infrastructure, adapters, external libraries |
+| Infrastructure (Driven) | Domain layer (implements ports) | Application services |
+| Infrastructure (Driving) | Application layer | Domain internals, other adapters |
+
+## Dependency Flow
+
+```
+Driving Adapters → Application Services → Domain Entities + Ports
+                                                     ↑
+                                          Driven Adapters (implement)
+```
+
+The key invariant: dependencies always point inward. Outer layers depend on inner layers, never the reverse.
 
 ---
 
@@ -108,580 +159,509 @@ The Backend Foundation provides cross-cutting platform capabilities consumed by 
 
 ```
 src/
-├── app.module.ts                         # Root application module
-├── main.ts                               # Application entry point
+├── main.ts                          # Entry point and bootstrap
+├── app.module.ts                    # Root module composition
 │
 ├── modules/
 │   ├── auth/
 │   │   ├── domain/
-│   │   │   ├── entities/
-│   │   │   │   └── user.entity.ts        # User domain entity
-│   │   │   ├── value-objects/
-│   │   │   │   ├── email.vo.ts           # Email value object
-│   │   │   │   ├── password.vo.ts        # Hashed password value object
-│   │   │   │   └── token-pair.vo.ts      # Access + Refresh token pair
-│   │   │   └── ports/
-│   │   │       ├── user.repository.port.ts       # User persistence port
-│   │   │       ├── token.service.port.ts         # Token generation/validation port
-│   │   │       └── hash.service.port.ts          # Password hashing port
+│   │   │   ├── entities/            # User entity
+│   │   │   ├── value-objects/       # Email, Password, TokenPair
+│   │   │   └── ports/              # UserRepository, TokenService, HashService
 │   │   ├── application/
-│   │   │   ├── commands/
-│   │   │   │   ├── login.command.ts
-│   │   │   │   └── refresh-token.command.ts
-│   │   │   ├── services/
-│   │   │   │   └── auth.service.ts       # Authentication use cases
-│   │   │   └── dto/
-│   │   │       ├── login.dto.ts
-│   │   │       ├── login-response.dto.ts
-│   │   │       └── refresh-token.dto.ts
+│   │   │   ├── commands/            # Login, RefreshToken
+│   │   │   ├── services/           # Auth orchestration
+│   │   │   └── dto/                # Input/Output shapes
 │   │   ├── infrastructure/
-│   │   │   ├── adapters/
-│   │   │   │   ├── drizzle-user.repository.ts   # PostgreSQL user repository
-│   │   │   │   ├── jwt-token.service.ts          # JWT token adapter
-│   │   │   │   └── bcrypt-hash.service.ts        # Bcrypt hashing adapter
-│   │   │   ├── guards/
-│   │   │   │   └── jwt-auth.guard.ts             # Route protection guard
-│   │   │   ├── strategies/
-│   │   │   │   └── jwt.strategy.ts               # Passport JWT strategy
-│   │   │   └── decorators/
-│   │   │       └── current-user.decorator.ts     # Extract authenticated user
+│   │   │   ├── adapters/           # Port implementations (DB, JWT, Hashing)
+│   │   │   ├── guards/            # Route protection
+│   │   │   ├── strategies/        # Token extraction strategy
+│   │   │   └── decorators/        # CurrentUser, Public
 │   │   └── auth.module.ts
 │   │
 │   └── health/
 │       ├── application/
-│       │   └── services/
-│       │       └── health.service.ts
+│       │   └── services/           # Health check orchestration
 │       ├── infrastructure/
-│       │   └── controllers/
-│       │       └── health.controller.ts
+│       │   └── controllers/        # HTTP endpoints
 │       └── health.module.ts
 │
 ├── common/
-│   ├── config/
-│   │   ├── app.config.ts                 # Application configuration schema
-│   │   ├── database.config.ts            # Database configuration schema
-│   │   ├── redis.config.ts               # Redis configuration schema
-│   │   ├── auth.config.ts                # Auth configuration schema
-│   │   └── config.module.ts              # Configuration module
-│   ├── database/
-│   │   ├── database.module.ts            # Drizzle connection setup
-│   │   ├── schema/                       # Drizzle schema definitions
-│   │   │   └── users.schema.ts
-│   │   └── migrations/                   # Database migrations
-│   ├── cache/
-│   │   ├── cache.module.ts               # Redis connection setup
-│   │   └── cache.service.ts              # Cache access patterns
-│   ├── logger/
-│   │   ├── logger.module.ts
-│   │   └── logger.service.ts             # Structured logging with correlation
-│   ├── exceptions/
-│   │   ├── domain.exception.ts           # Base domain exception
-│   │   ├── http-exception.filter.ts      # Global exception filter
-│   │   └── error-response.dto.ts         # Standardized error shape
-│   ├── interceptors/
-│   │   ├── logging.interceptor.ts        # Request/response logging
-│   │   └── correlation-id.interceptor.ts # Correlation ID injection
-│   ├── pipes/
-│   │   └── validation.pipe.ts            # Global validation pipe
-│   └── decorators/
-│       └── public.decorator.ts           # Mark endpoints as public
+│   ├── config/                     # Typed config schemas + validation
+│   ├── database/                   # Connection pool, schema, migrations
+│   ├── cache/                      # Redis connection + cache service
+│   ├── logger/                     # Structured logging + correlation
+│   ├── exceptions/                 # Exception hierarchy + global filter
+│   ├── interceptors/               # Correlation ID, request logging
+│   ├── pipes/                      # Global validation
+│   └── decorators/                 # Shared decorators
 │
 ├── shared/
 │   └── kernel/
-│       ├── base.entity.ts                # Abstract base entity (id, timestamps)
-│       ├── result.ts                     # Result<T, E> monad
-│       └── domain-event.ts              # Base domain event interface
+│       ├── base.entity             # Abstract base (id, timestamps)
+│       ├── result                  # Result<T, E> for error handling
+│       └── domain-event            # Event interface
 │
 └── test/
-    ├── e2e/
-    └── utils/
-        └── test-database.ts              # Test database utilities
+    ├── e2e/                        # Full request lifecycle tests
+    └── utils/                      # Test helpers (DB, factories)
 ```
+
+## Structural Conventions
+
+- Each module follows `domain/ → application/ → infrastructure/` layering.
+- File names use kebab-case with type suffix: `{name}.{type}.ts`.
+- Ports are TypeScript interfaces, never abstract classes.
+- One module per business capability; one file per concept.
 
 ---
 
-# 5. Hexagonal Architecture Implementation
+# 5. Module Dependency Graph
 
-## Layers
+```
+┌────────────────────────────────────────────────────────────────────┐
+│                         app.module (root)                           │
+│                                                                    │
+│  ┌──────────────────────────────────────────────────────────────┐  │
+│  │                   COMMON (Global Modules)                     │  │
+│  │                                                              │  │
+│  │   ConfigModule ──▶ DatabaseModule ──▶ CacheModule            │  │
+│  │        │                                                     │  │
+│  │        └──────────▶ LoggerModule                             │  │
+│  └──────────────────────────────────────────────────────────────┘  │
+│                              │                                     │
+│                  ┌───────────┴───────────┐                         │
+│                  │                       │                         │
+│          ┌───────▼──────┐       ┌────────▼─────┐                  │
+│          │  AuthModule   │       │ HealthModule │                  │
+│          │              │       │              │                  │
+│          │ Uses:        │       │ Uses:        │                  │
+│          │  - Database  │       │  - Database  │                  │
+│          │  - Cache     │       │  - Cache     │                  │
+│          │  - Logger    │       │  - Logger    │                  │
+│          │  - Config    │       │  - Config    │                  │
+│          └──────────────┘       └──────────────┘                  │
+└────────────────────────────────────────────────────────────────────┘
+```
 
-### Domain Layer
+## Dependency Rules
 
-The innermost layer containing business entities, value objects, and port interfaces. It has zero dependencies on any framework or infrastructure library.
+| Module | Depends On | Depended By |
+|--------|-----------|-------------|
+| ConfigModule | Environment variables (external) | All modules |
+| DatabaseModule | ConfigModule | AuthModule, HealthModule, future business modules |
+| CacheModule | ConfigModule | HealthModule, future business modules |
+| LoggerModule | ConfigModule | All modules |
+| AuthModule | ConfigModule, DatabaseModule, LoggerModule | All protected modules (via guards) |
+| HealthModule | ConfigModule, DatabaseModule, CacheModule, LoggerModule | External clients, load balancers |
 
-**Contents:**
-- Entities (User)
-- Value Objects (Email, Password, TokenPair)
-- Port Interfaces (repository ports, service ports)
-- Domain Exceptions
+## Global vs Feature Modules
 
-**Rules:**
-- No imports from `@nestjs/*`, `drizzle-orm`, `ioredis`, or any infrastructure package.
-- All dependencies are expressed as abstract port interfaces.
-- Domain logic is unit-testable without mocks of infrastructure.
-
-### Application Layer
-
-Orchestrates use cases by coordinating domain entities and invoking ports. Contains service classes, command/query handlers, and DTOs.
-
-**Contents:**
-- Application Services (AuthService, HealthService)
-- Commands / Queries
-- DTOs (Data Transfer Objects)
-
-**Rules:**
-- Depends only on the Domain Layer.
-- Receives port implementations via Dependency Injection.
-- Contains no direct infrastructure calls.
-
-### Infrastructure Layer
-
-Implements port interfaces with concrete technologies. Contains adapters, guards, strategies, database schemas, and framework configuration.
-
-**Contents:**
-- Driven Adapters (DrizzleUserRepository, JwtTokenService, BcryptHashService)
-- Driving Adapters (Controllers, Guards, Strategies)
-- Database schemas and migrations
-- Framework modules and configuration
-
-**Rules:**
-- Implements port interfaces defined in the Domain Layer.
-- May depend on external libraries (drizzle-orm, ioredis, @nestjs/jwt, bcrypt).
-- Never imported directly by the Application or Domain layers.
+| Type | Scope | Examples |
+|------|-------|---------|
+| Global | Registered once, available everywhere without import | Config, Database, Cache, Logger |
+| Feature | Imported explicitly by modules that need them | Auth, Health |
 
 ---
 
 # 6. Ports and Adapters
 
-## Ports (Interfaces)
+## Port Design Principles
 
-### Driven Ports (Outgoing)
+- Ports express domain-meaningful operations, not technology-specific queries.
+- Port method names use ubiquitous language (e.g., `findByEmail`, not `SELECT ... WHERE`).
+- Ports return domain entities or value objects, never raw database rows.
+- Port interfaces live inside the domain layer of the module that owns them.
 
-| Port | Responsibility | Location |
+## Driven Ports (Outgoing — Domain Requires)
+
+| Port | Responsibility | Contract |
 |------|---------------|----------|
-| `UserRepositoryPort` | Persist and retrieve user entities | `modules/auth/domain/ports/` |
-| `TokenServicePort` | Generate and validate JWT tokens | `modules/auth/domain/ports/` |
-| `HashServicePort` | Hash and compare passwords | `modules/auth/domain/ports/` |
+| UserRepositoryPort | Persist and retrieve user aggregates | `findByEmail(email) → User?`, `findById(id) → User?`, `save(user) → User` |
+| TokenServicePort | Generate and validate authentication tokens | `generateAccessToken(payload) → token`, `generateRefreshToken(payload) → token`, `verifyAccessToken(token) → payload`, `verifyRefreshToken(token) → payload` |
+| HashServicePort | One-way hash and comparison of credentials | `hash(plain) → hashed`, `compare(plain, hashed) → boolean` |
 
-### Driving Ports (Incoming)
+## Driving Ports (Incoming — Domain Exposes)
 
-| Port | Responsibility | Location |
+| Port | Responsibility | Contract |
 |------|---------------|----------|
-| `AuthService` | Authenticate users, refresh tokens | `modules/auth/application/services/` |
-| `HealthService` | Report system health | `modules/health/application/services/` |
+| Authentication Use Cases | Login, token refresh | `login(credentials) → TokenPair`, `refresh(refreshToken) → TokenPair` |
+| Health Use Cases | Platform status | `checkHealth() → HealthReport` |
 
-## Adapters (Implementations)
+## Adapter Mapping
 
-### Driven Adapters (Outgoing)
+| Port | Adapter | Technology | Replaceability |
+|------|---------|-----------|----------------|
+| UserRepositoryPort | PostgreSQL Repository | Drizzle ORM | Any SQL/NoSQL store implementing the port |
+| TokenServicePort | JWT Token Adapter | @nestjs/jwt | Any token format (opaque, PASETO, etc.) |
+| HashServicePort | Bcrypt Adapter | bcrypt | Any KDF (argon2, scrypt, etc.) |
 
-| Adapter | Implements | Technology |
-|---------|-----------|------------|
-| `DrizzleUserRepository` | `UserRepositoryPort` | Drizzle ORM + PostgreSQL |
-| `JwtTokenService` | `TokenServicePort` | @nestjs/jwt |
-| `BcryptHashService` | `HashServicePort` | bcrypt |
+## Adapter Selection Rationale
 
-### Driving Adapters (Incoming)
-
-| Adapter | Drives | Technology |
-|---------|--------|------------|
-| `AuthController` | `AuthService` | NestJS HTTP Controller |
-| `HealthController` | `HealthService` | NestJS HTTP Controller |
-| `JwtAuthGuard` | Route Protection | NestJS Guard + Passport |
-
-## Port Interface Examples
-
-```typescript
-// user.repository.port.ts
-export interface UserRepositoryPort {
-  findByEmail(email: string): Promise<User | null>;
-  findById(id: string): Promise<User | null>;
-  save(user: User): Promise<User>;
-}
-```
-
-```typescript
-// token.service.port.ts
-export interface TokenServicePort {
-  generateAccessToken(payload: TokenPayload): string;
-  generateRefreshToken(payload: TokenPayload): string;
-  verifyAccessToken(token: string): TokenPayload;
-  verifyRefreshToken(token: string): TokenPayload;
-}
-```
-
-```typescript
-// hash.service.port.ts
-export interface HashServicePort {
-  hash(plain: string): Promise<string>;
-  compare(plain: string, hashed: string): Promise<boolean>;
-}
-```
+| Adapter Choice | Why | Alternative Path |
+|---------------|-----|-----------------|
+| Drizzle for persistence | Type-safe SQL, lightweight, transparent queries (ADR-005) | Swap to Prisma or raw pg if needed |
+| JWT for tokens | Stateless, standard, no server-side session storage needed | Migrate to opaque tokens + Redis sessions for revocation |
+| Bcrypt for hashing | Proven, configurable cost, widely audited | Upgrade to argon2id for better memory-hardness |
 
 ---
 
 # 7. Request Lifecycle
 
-## Standard Request Flow
+## Pipeline Stages
+
+Every HTTP request passes through the following stages in order:
 
 ```
-Client Request
-     │
-     ▼
-┌─────────────────────────┐
-│ Correlation ID          │  ← Interceptor assigns unique ID (X-Correlation-Id)
-│ Interceptor             │
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Logging Interceptor     │  ← Logs method, URL, start time
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ JWT Auth Guard           │  ← Validates token (skipped if @Public())
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Validation Pipe          │  ← Validates request body/params via class-validator
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Controller               │  ← Driving adapter; delegates to Application Service
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Application Service      │  ← Orchestrates use case; invokes ports
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Driven Adapters          │  ← PostgreSQL, Redis, external services
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Response                 │  ← Serialized DTO returned to client
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Logging Interceptor      │  ← Logs status, duration, correlation ID
-└─────────────────────────┘
+ ┌─────────┐    ┌─────────┐    ┌─────────┐    ┌──────────┐    ┌────────────┐    ┌──────────┐    ┌──────────┐
+ │Correlate │───▶│  Log    │───▶│  Auth   │───▶│ Validate │───▶│ Controller │───▶│ Service  │───▶│ Adapter  │
+ │   ID     │    │ Start   │    │  Guard  │    │  Pipe    │    │ (Driving)  │    │ (AppSvc) │    │ (Driven) │
+ └─────────┘    └─────────┘    └─────────┘    └──────────┘    └────────────┘    └──────────┘    └──────────┘
+      │                                                                                               │
+      │◀──────────────────────────────────────── Response ───────────────────────────────────────────│
+      │
+ ┌─────────┐
+ │ Log End │
+ └─────────┘
 ```
 
-## Error Flow
+## Stage Responsibilities
 
-When any layer throws an exception:
+| Stage | Responsibility | Failure Behavior |
+|-------|---------------|-----------------|
+| Correlation ID | Assign or propagate `X-Correlation-Id` header; store in async context | Never fails |
+| Logging (start) | Record method, path, timestamp, user-agent | Never fails |
+| Authentication Guard | Verify JWT; extract user context; skip for public routes | Returns 401 |
+| Validation Pipe | Validate request body/query/params against DTO schema | Returns 400 with field details |
+| Controller | Deserialize input, delegate to application service, serialize output | Propagates exceptions |
+| Application Service | Orchestrate use case, invoke ports | Throws domain/application exceptions |
+| Driven Adapter | Execute infrastructure operation (DB, cache, external) | Throws infrastructure exceptions |
+| Logging (end) | Record status code, duration, correlation ID | Never fails |
 
-```
-Exception Thrown
-     │
-     ▼
-┌─────────────────────────┐
-│ HttpExceptionFilter      │  ← Catches all exceptions
-├─────────────────────────┤
-│ 1. Identifies exception  │
-│    type                  │
-│ 2. Maps to HTTP status   │
-│ 3. Builds standardized   │
-│    error response        │
-│ 4. Logs error details    │
-│ 5. Preserves correlation │
-│    ID                    │
-└────────────┬────────────┘
-             │
-             ▼
-┌─────────────────────────┐
-│ Standardized Error       │
-│ Response                 │
-│ {                        │
-│   statusCode: number     │
-│   error: string          │
-│   message: string        │
-│   correlationId: string  │
-│   timestamp: string      │
-│ }                        │
-└─────────────────────────┘
-```
+## Error Interception
+
+Any exception thrown at any stage is caught by the global exception filter, which:
+
+1. Classifies the exception type (domain, infrastructure, validation, unknown).
+2. Maps to the appropriate HTTP status code.
+3. Constructs a standardized error response body.
+4. Logs the error with full context and correlation ID.
+5. Returns the response to the client.
 
 ---
 
-# 8. Authentication Flow
+# 8. Authentication Design
+
+## Token Architecture
+
+Athena uses a dual-token strategy:
+
+| Token | Purpose | Lifetime | Signing Secret | Client Storage |
+|-------|---------|----------|---------------|----------------|
+| Access Token | Authorize individual API requests | Short (configurable, default 15 min) | Dedicated secret | In-memory only |
+| Refresh Token | Obtain new token pairs without re-authentication | Long (configurable, default 7 days) | Separate dedicated secret | Secure persistent storage |
+
+**Design Decisions:**
+
+- Separate signing secrets prevent compromise of one token type from affecting the other.
+- Short access token lifetime limits the window of exposure if intercepted.
+- Refresh tokens include a type discriminator to prevent misuse as access tokens.
+- Token lifetimes are configurable via environment, not hardcoded.
+
+## Token Payloads
+
+**Access Token:**
+
+| Claim | Value | Purpose |
+|-------|-------|---------|
+| `sub` | User ID (UUID) | Identify the authenticated user |
+| `email` | User email | Convenience claim for display |
+| `iat` | Issue timestamp | Track when issued |
+| `exp` | Expiration timestamp | Enforce lifetime |
+
+**Refresh Token:**
+
+| Claim | Value | Purpose |
+|-------|-------|---------|
+| `sub` | User ID (UUID) | Identify the user |
+| `type` | `"refresh"` | Discriminator — prevents use as access token |
+| `iat` | Issue timestamp | Track when issued |
+| `exp` | Expiration timestamp | Enforce lifetime |
 
 ## Login Sequence
 
 ```
-Client                  AuthController       AuthService          UserRepo        HashService      TokenService
-  │                          │                    │                  │                │                │
-  │  POST /auth/login        │                    │                  │                │                │
-  │  {email, password}       │                    │                  │                │                │
-  │─────────────────────────▶│                    │                  │                │                │
-  │                          │  login(dto)        │                  │                │                │
-  │                          │───────────────────▶│                  │                │                │
-  │                          │                    │  findByEmail()   │                │                │
-  │                          │                    │─────────────────▶│                │                │
-  │                          │                    │◀─────────────────│                │                │
-  │                          │                    │                  │                │                │
-  │                          │                    │  compare()       │                │                │
-  │                          │                    │─────────────────────────────────▶│                │
-  │                          │                    │◀─────────────────────────────────│                │
-  │                          │                    │                  │                │                │
-  │                          │                    │  generateAccessToken()           │                │
-  │                          │                    │─────────────────────────────────────────────────▶│
-  │                          │                    │  generateRefreshToken()          │                │
-  │                          │                    │─────────────────────────────────────────────────▶│
-  │                          │                    │◀─────────────────────────────────────────────────│
-  │                          │◀──────────────────│                  │                │                │
-  │  200 {accessToken,       │                    │                  │                │                │
-  │       refreshToken}      │                    │                  │                │                │
-  │◀─────────────────────────│                    │                  │                │                │
+ Client              Controller         Auth Service       User Repo      Hash Port       Token Port
+   │                     │                   │                │               │               │
+   │ POST /auth/login    │                   │                │               │               │
+   │ {email, password}   │                   │                │               │               │
+   │────────────────────▶│                   │                │               │               │
+   │                     │  login(creds)     │                │               │               │
+   │                     │──────────────────▶│                │               │               │
+   │                     │                   │ findByEmail()  │               │               │
+   │                     │                   │───────────────▶│               │               │
+   │                     │                   │    User|null   │               │               │
+   │                     │                   │◀───────────────│               │               │
+   │                     │                   │                │               │               │
+   │                     │                   │  [User not found → InvalidCredentials]         │
+   │                     │                   │                │               │               │
+   │                     │                   │ compare(plain, hash)           │               │
+   │                     │                   │──────────────────────────────▶│               │
+   │                     │                   │           boolean             │               │
+   │                     │                   │◀──────────────────────────────│               │
+   │                     │                   │                │               │               │
+   │                     │                   │  [Mismatch → InvalidCredentials]              │
+   │                     │                   │                │               │               │
+   │                     │                   │ generateAccessToken(payload)   │               │
+   │                     │                   │──────────────────────────────────────────────▶│
+   │                     │                   │ generateRefreshToken(payload)  │               │
+   │                     │                   │──────────────────────────────────────────────▶│
+   │                     │                   │            TokenPair           │               │
+   │                     │                   │◀──────────────────────────────────────────────│
+   │                     │   TokenPair       │                │               │               │
+   │                     │◀──────────────────│                │               │               │
+   │  200 OK             │                   │                │               │               │
+   │  {accessToken,      │                   │                │               │               │
+   │   refreshToken}     │                   │                │               │               │
+   │◀────────────────────│                   │                │               │               │
 ```
 
 ## Token Refresh Sequence
 
 ```
-Client                  AuthController       AuthService          TokenService
-  │                          │                    │                     │
-  │  POST /auth/refresh      │                    │                     │
-  │  {refreshToken}          │                    │                     │
-  │─────────────────────────▶│                    │                     │
-  │                          │  refresh(dto)      │                     │
-  │                          │───────────────────▶│                     │
-  │                          │                    │  verifyRefresh()    │
-  │                          │                    │────────────────────▶│
-  │                          │                    │◀────────────────────│
-  │                          │                    │                     │
-  │                          │                    │  generateAccess()   │
-  │                          │                    │────────────────────▶│
-  │                          │                    │◀────────────────────│
-  │                          │◀──────────────────│                     │
-  │  200 {accessToken,       │                    │                     │
-  │       refreshToken}      │                    │                     │
-  │◀─────────────────────────│                    │                     │
+ Client              Controller         Auth Service       Token Port
+   │                     │                   │                │
+   │ POST /auth/refresh  │                   │                │
+   │ {refreshToken}      │                   │                │
+   │────────────────────▶│                   │                │
+   │                     │ refresh(token)    │                │
+   │                     │──────────────────▶│                │
+   │                     │                   │ verifyRefresh() │
+   │                     │                   │───────────────▶│
+   │                     │                   │   payload      │
+   │                     │                   │◀───────────────│
+   │                     │                   │                │
+   │                     │                   │  [Invalid/Expired → TokenExpired]
+   │                     │                   │                │
+   │                     │                   │ generateAccess()│
+   │                     │                   │───────────────▶│
+   │                     │                   │ generateRefresh()
+   │                     │                   │───────────────▶│
+   │                     │                   │   TokenPair    │
+   │                     │                   │◀───────────────│
+   │                     │   TokenPair       │                │
+   │                     │◀──────────────────│                │
+   │  200 OK             │                   │                │
+   │  {accessToken,      │                   │                │
+   │   refreshToken}     │                   │                │
+   │◀────────────────────│                   │                │
 ```
 
-## Token Strategy
+## Protected Route Access Sequence
 
-| Token | Purpose | Lifetime | Storage |
-|-------|---------|----------|---------|
-| Access Token | Authorize API requests | Short-lived (15 min) | Client memory |
-| Refresh Token | Obtain new access tokens | Long-lived (7 days) | Client secure storage |
-
-### Access Token Payload
-
-```typescript
-interface AccessTokenPayload {
-  sub: string;        // User ID
-  email: string;      // User email
-  iat: number;        // Issued at
-  exp: number;        // Expiration
-}
+```
+ Client              Guard              Token Port          Controller       Service
+   │                   │                    │                   │               │
+   │ GET /resource     │                    │                   │               │
+   │ Authorization:    │                    │                   │               │
+   │ Bearer <token>    │                    │                   │               │
+   │──────────────────▶│                    │                   │               │
+   │                   │ verifyAccess(token) │                   │               │
+   │                   │───────────────────▶│                   │               │
+   │                   │    payload         │                   │               │
+   │                   │◀───────────────────│                   │               │
+   │                   │                    │                   │               │
+   │                   │  [Attach user context to request]      │               │
+   │                   │────────────────────────────────────────▶               │
+   │                   │                    │                   │ execute(user) │
+   │                   │                    │                   │──────────────▶│
+   │                   │                    │                   │    result     │
+   │                   │                    │                   │◀──────────────│
+   │  200 OK {data}    │                    │                   │               │
+   │◀──────────────────────────────────────────────────────────│               │
 ```
 
-### Refresh Token Payload
+## Route Protection Strategy
 
-```typescript
-interface RefreshTokenPayload {
-  sub: string;        // User ID
-  type: 'refresh';    // Token type discriminator
-  iat: number;
-  exp: number;
-}
-```
+- **Default**: All routes are protected (require valid access token).
+- **Opt-out**: Routes explicitly marked as public bypass authentication.
+- **User Context**: Every protected request carries the authenticated user's identity, accessible to controllers and services without parameter drilling.
 
 ---
 
 # 9. Dependency Injection Strategy
 
-## Approach
+## Design Approach
 
-NestJS's built-in IoC container manages all dependency injection. Port interfaces are bound to their adapter implementations using custom provider tokens.
+Port interfaces are bound to adapter implementations through the framework's IoC container using symbolic tokens. This achieves:
 
-## Injection Tokens
+- **Compile-time safety**: Type mismatches between port and adapter are caught at build time.
+- **Runtime swappability**: Adapters can be changed in module configuration without touching consumers.
+- **Test isolation**: Unit tests inject in-memory or mock adapters without infrastructure.
 
-```typescript
-// tokens.ts
-export const USER_REPOSITORY = Symbol('UserRepositoryPort');
-export const TOKEN_SERVICE = Symbol('TokenServicePort');
-export const HASH_SERVICE = Symbol('HashServicePort');
+## Binding Model
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│                     Module Registration                        │
+│                                                              │
+│   Symbol Token ──────────▶ Adapter Class                     │
+│                                                              │
+│   USER_REPOSITORY ───────▶ PostgreSQL User Repository        │
+│   TOKEN_SERVICE ─────────▶ JWT Token Adapter                 │
+│   HASH_SERVICE ──────────▶ Bcrypt Hash Adapter               │
+└──────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌──────────────────────────────────────────────────────────────┐
+│                  Application Service                          │
+│                                                              │
+│   Injects: UserRepositoryPort (via USER_REPOSITORY symbol)   │
+│   Injects: TokenServicePort   (via TOKEN_SERVICE symbol)     │
+│   Injects: HashServicePort    (via HASH_SERVICE symbol)      │
+│                                                              │
+│   → Knows ONLY the port interface, never the adapter.        │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-## Module Registration
+## Token Convention
 
-```typescript
-// auth.module.ts
-@Module({
-  providers: [
-    AuthService,
-    {
-      provide: USER_REPOSITORY,
-      useClass: DrizzleUserRepository,
-    },
-    {
-      provide: TOKEN_SERVICE,
-      useClass: JwtTokenService,
-    },
-    {
-      provide: HASH_SERVICE,
-      useClass: BcryptHashService,
-    },
-  ],
-  controllers: [AuthController],
-})
-export class AuthModule {}
-```
+- Each port has a corresponding Symbol token.
+- Token names match the port interface name: `Symbol('PortInterfaceName')`.
+- Tokens are defined in a dedicated file within the module, co-located with the port.
 
-## Service Injection
+## Benefits for Future Modules
 
-```typescript
-// auth.service.ts
-@Injectable()
-export class AuthService {
-  constructor(
-    @Inject(USER_REPOSITORY)
-    private readonly userRepository: UserRepositoryPort,
+Any new module follows the same pattern:
 
-    @Inject(TOKEN_SERVICE)
-    private readonly tokenService: TokenServicePort,
+1. Define a port interface in `domain/ports/`.
+2. Create a Symbol token.
+3. Implement the adapter in `infrastructure/adapters/`.
+4. Bind token → adapter in the module definition.
+5. Inject the port interface in application services.
 
-    @Inject(HASH_SERVICE)
-    private readonly hashService: HashServicePort,
-  ) {}
-}
-```
-
-## Benefits
-
-- Adapters are swappable without changing application code.
-- Unit tests inject mock implementations directly.
-- Port interfaces enforce contracts at compile time.
-- New modules follow the same pattern for consistency.
+This ensures architectural consistency across the entire platform.
 
 ---
 
-# 10. Persistence Strategy
+# 10. Persistence Design
 
-## Technology
+## Architecture
 
-- **ORM**: Drizzle ORM
-- **Database**: PostgreSQL
-- **Migrations**: Drizzle Kit
+```
+┌─────────────────────────────────────────────┐
+│              Application Layer               │
+│                                             │
+│   Uses: Repository Ports (interfaces)       │
+└──────────────────────┬──────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────┐
+│           Repository Adapter                 │
+│                                             │
+│   Implements: Repository Port               │
+│   Uses: Connection Pool (injected)          │
+│   Maps: DB rows ↔ Domain entities           │
+└──────────────────────┬──────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────┐
+│         Connection Pool (Global)             │
+│                                             │
+│   Established at startup                    │
+│   Shared across all modules                 │
+│   Configured via DatabaseConfig             │
+└──────────────────────┬──────────────────────┘
+                       │
+                       ▼
+              ┌────────────────┐
+              │   PostgreSQL   │
+              └────────────────┘
+```
 
 ## Connection Management
 
-The `DatabaseModule` establishes a single connection pool during application startup. The pool is shared across all modules through NestJS's dependency injection.
+- A single connection pool is established during application bootstrap.
+- Pool size is configurable via environment variables.
+- The pool is registered as a global provider, accessible to all modules.
+- Startup fails if the initial connection cannot be established.
 
-```typescript
-// database.module.ts
-@Global()
-@Module({
-  providers: [
-    {
-      provide: DRIZZLE_CONNECTION,
-      useFactory: async (config: DatabaseConfig) => {
-        const pool = new Pool({
-          host: config.host,
-          port: config.port,
-          database: config.name,
-          user: config.user,
-          password: config.password,
-          max: config.poolSize,
-        });
-        return drizzle(pool, { schema });
-      },
-      inject: [DatabaseConfig],
-    },
-  ],
-  exports: [DRIZZLE_CONNECTION],
-})
-export class DatabaseModule {}
-```
+## Schema Design (Users Table)
 
-## Schema Definition
+| Column | Type | Constraints | Purpose |
+|--------|------|-------------|---------|
+| id | UUID | PK, auto-generated | Unique identifier |
+| email | VARCHAR(255) | NOT NULL, UNIQUE | Login credential |
+| password_hash | VARCHAR(255) | NOT NULL | Bcrypt hash of password |
+| created_at | TIMESTAMP | NOT NULL, DEFAULT NOW | Audit |
+| updated_at | TIMESTAMP | NOT NULL, DEFAULT NOW | Audit |
 
-```typescript
-// schema/users.schema.ts
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  email: varchar('email', { length: 255 }).notNull().unique(),
-  passwordHash: varchar('password_hash', { length: 255 }).notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-```
+## Repository Responsibilities
 
-## Repository Pattern
-
-Each module defines its own repository port in the domain layer and implements it as a Drizzle adapter in the infrastructure layer. Repositories accept the Drizzle connection via DI and expose only domain-meaningful operations.
+- Repositories translate between domain entities and database rows.
+- Repositories encapsulate all query logic — no SQL leaks into the application layer.
+- Each module owns its own repository port and adapter.
+- Cross-module data access is forbidden at the repository level.
 
 ## Migration Strategy
 
-- Migrations are generated using `drizzle-kit generate`.
-- Migrations run during deployment, not during application startup.
-- Rollback scripts are maintained alongside forward migrations.
-- Schema changes go through the spec process before implementation.
+| Concern | Approach |
+|---------|----------|
+| Generation | Schema-diff tool generates SQL from schema definitions |
+| Execution | Migrations run during deployment, never at application startup |
+| Rollbacks | Every forward migration has a corresponding rollback script |
+| Governance | Schema changes require a spec review before implementation |
 
 ---
 
-# 11. Cache Strategy
+# 11. Cache Design
 
-## Technology
+## Architecture
 
-- **Store**: Redis
-- **Client**: ioredis
-
-## Connection Management
-
-The `CacheModule` establishes a Redis connection during application startup and exposes a `CacheService` for typed cache operations.
-
-```typescript
-// cache.module.ts
-@Global()
-@Module({
-  providers: [
-    {
-      provide: REDIS_CLIENT,
-      useFactory: (config: RedisConfig) => {
-        return new Redis({
-          host: config.host,
-          port: config.port,
-          password: config.password,
-          db: config.db,
-          maxRetriesPerRequest: 3,
-          retryStrategy: (times) => Math.min(times * 100, 3000),
-        });
-      },
-      inject: [RedisConfig],
-    },
-    CacheService,
-  ],
-  exports: [CacheService],
-})
-export class CacheModule {}
+```
+┌─────────────────────────────────────────────┐
+│              Application Layer               │
+│                                             │
+│   Uses: CacheService (abstraction)          │
+└──────────────────────┬──────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────┐
+│              Cache Service                   │
+│                                             │
+│   Operations: get, set, del, exists         │
+│   Serialization: JSON                       │
+│   Key format: athena:{module}:{entity}:{id} │
+└──────────────────────┬──────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────┐
+│          Redis Connection (Global)           │
+│                                             │
+│   Established at startup                    │
+│   Retry strategy with exponential backoff   │
+│   Configured via RedisConfig                │
+└──────────────────────┬──────────────────────┘
+                       │
+                       ▼
+                ┌────────────┐
+                │    Redis   │
+                └────────────┘
 ```
 
-## Cache Service API
+## Connection Resilience
 
-```typescript
-export class CacheService {
-  async get<T>(key: string): Promise<T | null>;
-  async set<T>(key: string, value: T, ttlSeconds?: number): Promise<void>;
-  async del(key: string): Promise<void>;
-  async exists(key: string): Promise<boolean>;
-}
-```
+| Concern | Strategy |
+|---------|----------|
+| Initial connection failure | Application startup fails (fail-fast) |
+| Runtime disconnection | Automatic reconnection with exponential backoff |
+| Max retries per request | Configurable limit (default: 3) |
+| Backoff ceiling | Capped at 3 seconds between retries |
 
-## Cache Patterns
+## Cache Service Contract
 
-| Use Case | Pattern | TTL |
-|----------|---------|-----|
-| Market data | Cache-Aside | 30 seconds |
-| Statistics | Cache-Aside | 5 minutes |
-| User sessions (future) | Write-Through | Token lifetime |
-| Configuration | Read-Through | Application lifetime |
+| Operation | Behavior |
+|-----------|----------|
+| `get<T>(key)` | Retrieve and deserialize; return null if absent |
+| `set<T>(key, value, ttl?)` | Serialize and store with optional TTL |
+| `del(key)` | Remove entry |
+| `exists(key)` | Check presence without deserialization |
 
 ## Key Naming Convention
 
@@ -689,537 +669,565 @@ export class CacheService {
 athena:{module}:{entity}:{identifier}
 ```
 
-Examples:
-- `athena:market:odds:match-123`
-- `athena:stats:team:team-456`
+This convention ensures:
+- No collisions between modules.
+- Easy identification of ownership during debugging.
+- Simple pattern-based eviction if needed.
+
+## Cache Patterns for Future Modules
+
+| Pattern | When to Use | Example |
+|---------|-------------|---------|
+| Cache-Aside | Data changes infrequently; caller controls caching | Market odds, statistics |
+| Write-Through | Consistency is critical; writes update cache and store | User sessions (future) |
+| Read-Through | Cache transparently loads on miss | Configuration lookups |
 
 ---
 
-# 12. Logging Strategy
+# 12. Logging Design
 
-## Approach
+## Core Principles
 
-Structured JSON logging with automatic correlation. Every log entry includes a correlation ID that ties it to the originating HTTP request.
+- **Structured**: Every log entry is machine-parseable JSON.
+- **Correlated**: Every entry includes a correlation ID linking it to the originating request.
+- **Contextual**: Logs carry the component name, method, path, and relevant metadata.
+- **Secure**: Sensitive data (passwords, tokens, secrets) is never logged.
 
-## Implementation
+## Log Entry Schema
 
-The `LoggerService` wraps a structured logger (pino) and automatically injects context from the current request scope.
+| Field | Type | Description |
+|-------|------|-------------|
+| `level` | string | error, warn, info, debug |
+| `timestamp` | ISO 8601 | When the event occurred |
+| `correlationId` | UUID | Request correlation identifier |
+| `context` | string | Component that emitted the log (e.g., "AuthService") |
+| `message` | string | Human-readable description |
+| `metadata` | object | Structured key-value pairs (userId, method, path, duration, etc.) |
 
-### Log Structure
+## Log Levels
 
-```json
-{
-  "level": "info",
-  "timestamp": "2026-07-23T10:30:00.000Z",
-  "correlationId": "abc-123-def",
-  "context": "AuthService",
-  "message": "User authenticated successfully",
-  "metadata": {
-    "userId": "user-uuid",
-    "method": "POST",
-    "path": "/auth/login",
-    "duration": 45
-  }
-}
+| Level | Usage | Environments |
+|-------|-------|-------------|
+| `error` | Unexpected failures requiring investigation | All |
+| `warn` | Recoverable issues, degraded behavior, failed auth attempts | All |
+| `info` | Business events, request lifecycle, startup/shutdown | All |
+| `debug` | Detailed diagnostic information | Development only |
+
+## Correlation ID Propagation
+
+```
+                  ┌─────────────────────────┐
+ Incoming Request │  X-Correlation-Id       │
+       ──────────▶│  header present?        │
+                  └──────────┬──────────────┘
+                             │
+                   ┌─────────▼─────────┐
+                   │ Yes: Use provided  │
+                   │ No:  Generate UUID │
+                   └─────────┬─────────┘
+                             │
+                   ┌─────────▼─────────┐
+                   │ Store in async     │
+                   │ context (thread-   │
+                   │ local equivalent)  │
+                   └─────────┬─────────┘
+                             │
+                   ┌─────────▼─────────┐
+                   │ All downstream     │
+                   │ services read from │
+                   │ context            │
+                   └─────────┬─────────┘
+                             │
+                   ┌─────────▼─────────┐
+                   │ Response includes  │
+                   │ X-Correlation-Id   │
+                   │ header             │
+                   └───────────────────┘
 ```
 
-### Log Levels
+This approach avoids parameter drilling — services access the correlation ID from async-local storage without it being passed as a function argument.
 
-| Level | Usage |
-|-------|-------|
-| `error` | Unexpected failures requiring investigation |
-| `warn` | Recoverable issues, degraded behavior |
-| `info` | Business events, request lifecycle |
-| `debug` | Detailed diagnostic information (dev only) |
+## Logging Events
 
-### Correlation ID Propagation
-
-The `CorrelationIdInterceptor` generates a UUID for each incoming request and stores it in the `AsyncLocalStorage` context. All downstream services access the correlation ID from storage without explicit parameter passing.
-
-```typescript
-// correlation-id.interceptor.ts
-@Injectable()
-export class CorrelationIdInterceptor implements NestInterceptor {
-  intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
-    const request = context.switchToHttp().getRequest();
-    const correlationId = request.headers['x-correlation-id'] || randomUUID();
-    request.correlationId = correlationId;
-
-    return asyncLocalStorage.run({ correlationId }, () => {
-      return next.handle().pipe(
-        tap(() => {
-          const response = context.switchToHttp().getResponse();
-          response.setHeader('X-Correlation-Id', correlationId);
-        }),
-      );
-    });
-  }
-}
-```
-
-### What Gets Logged
-
-| Event | Level | Details |
-|-------|-------|---------|
-| Request received | info | Method, path, user agent |
-| Request completed | info | Status, duration |
-| Authentication success | info | User ID |
-| Authentication failure | warn | Email (no password), reason |
-| Validation failure | warn | Fields, constraints |
-| Unexpected error | error | Stack trace, context |
-| Startup | info | Config loaded, connections established |
-| Health check | debug | Dependency statuses |
+| Event | Level | Metadata |
+|-------|-------|----------|
+| Request received | info | method, path, user-agent |
+| Request completed | info | status, duration (ms), correlationId |
+| Authentication success | info | userId |
+| Authentication failure | warn | email (NOT password), failure reason |
+| Validation failure | warn | field names, constraint violations |
+| Unexpected error | error | exception class, message, stack trace |
+| Application startup | info | port, environment, timestamp |
+| Dependency connected | info | dependency name, response time |
+| Health check performed | debug | dependency statuses |
 
 ---
 
-# 13. Validation Strategy
+# 13. Validation Design
 
-## Approach
+## Validation Layers
 
-Request validation uses `class-validator` and `class-transformer` through a global NestJS `ValidationPipe`. Validation occurs before any controller logic executes.
+The platform validates data at three distinct boundaries, each with a different purpose:
 
-## Global Pipe Configuration
-
-```typescript
-// main.ts
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true,            // Strip unknown properties
-    forbidNonWhitelisted: true, // Reject unknown properties
-    transform: true,           // Auto-transform payloads to DTO classes
-    transformOptions: {
-      enableImplicitConversion: false,
-    },
-  }),
-);
+```
+ Client Request
+       │
+       ▼
+┌──────────────────┐
+│ Layer 1: DTO     │  Shape, type, format (declarative constraints)
+│ (Input boundary) │  → 400 Bad Request on failure
+└────────┬─────────┘
+         │
+         ▼
+┌──────────────────┐
+│ Layer 2: Domain  │  Business invariants (entity/VO construction)
+│ (Business rules) │  → 422 Unprocessable Entity on failure
+└────────┬─────────┘
+         │
+         ▼
+┌──────────────────┐
+│ Layer 3: Database│  Uniqueness, referential integrity
+│ (Persistence)    │  → 409 Conflict on failure
+└──────────────────┘
 ```
 
-## DTO Validation Example
+## DTO Validation Rules
 
-```typescript
-// login.dto.ts
-export class LoginDto {
-  @IsEmail()
-  @IsNotEmpty()
-  email: string;
+| Rule | Behavior |
+|------|----------|
+| Whitelist | Unknown properties are stripped from the request |
+| Forbid non-whitelisted | Unknown properties cause a 400 error |
+| Transform | Raw JSON is auto-transformed to typed DTO instances |
+| Implicit conversion | Disabled — types must match exactly |
 
-  @IsString()
-  @MinLength(8)
-  @MaxLength(128)
-  password: string;
-}
-```
-
-## Validation Error Response
-
-When validation fails, the global exception filter transforms the error into a standardized response:
+## Validation Error Response Contract
 
 ```json
 {
   "statusCode": 400,
-  "error": "Validation Error",
+  "error": "VALIDATION_ERROR",
   "message": "Request validation failed",
   "details": [
     {
-      "field": "email",
-      "constraints": ["email must be a valid email address"]
-    },
-    {
-      "field": "password",
-      "constraints": ["password must be at least 8 characters"]
+      "field": "<field-name>",
+      "constraints": ["<constraint-message-1>", "<constraint-message-2>"]
     }
   ],
-  "correlationId": "abc-123-def",
-  "timestamp": "2026-07-23T10:30:00.000Z"
+  "correlationId": "<uuid>",
+  "timestamp": "<ISO-8601>"
 }
 ```
 
-## Validation Layers
+## Domain Validation Philosophy
 
-| Layer | Responsibility | Tool |
-|-------|---------------|------|
-| DTO | Shape, type, format | class-validator |
-| Domain | Business rules, invariants | Domain entity methods |
-| Database | Constraints, uniqueness | PostgreSQL constraints |
+- Domain entities validate their own invariants during construction.
+- If an entity cannot be constructed in a valid state, it returns a failure result (or throws a domain exception).
+- Domain validation is never bypassed — there is no "skip validation" path.
 
 ---
 
-# 14. Exception Handling
+# 14. Exception Handling Design
 
-## Exception Hierarchy
+## Exception Taxonomy
 
 ```
-BaseException (abstract)
-├── DomainException
+BaseException (abstract, domain-agnostic)
+│
+├── DomainException (business rule violations)
 │   ├── InvalidCredentialsException
 │   ├── UserNotFoundException
 │   └── TokenExpiredException
-├── InfrastructureException
+│
+├── InfrastructureException (external dependency failures)
 │   ├── DatabaseConnectionException
 │   └── CacheConnectionException
-└── ApplicationException
+│
+└── ApplicationException (startup/config failures)
     └── ConfigurationException
 ```
 
+## Design Principles
+
+| Principle | Rationale |
+|-----------|-----------|
+| Domain exceptions are HTTP-agnostic | Business rules don't know they're served over HTTP |
+| Single mapping point | Only the global exception filter translates exceptions to HTTP responses |
+| Fail-safe defaults | Unknown exceptions map to 500 with a generic message |
+| No internal leak | Stack traces, SQL errors, and internal state never reach the client |
+| Always correlated | Every error response includes the correlation ID for debugging |
+
 ## Exception-to-HTTP Mapping
 
-| Exception | HTTP Status | Error Code |
-|-----------|-------------|------------|
-| `ValidationError` (class-validator) | 400 | VALIDATION_ERROR |
-| `InvalidCredentialsException` | 401 | INVALID_CREDENTIALS |
-| `TokenExpiredException` | 401 | TOKEN_EXPIRED |
-| `UnauthorizedException` (no token) | 401 | UNAUTHORIZED |
-| `NotFoundException` | 404 | NOT_FOUND |
-| `DomainException` (generic) | 422 | DOMAIN_ERROR |
-| `InfrastructureException` | 503 | SERVICE_UNAVAILABLE |
-| `Unknown/Unhandled` | 500 | INTERNAL_ERROR |
+| Exception Category | HTTP Status | Error Code | Client Message |
+|-------------------|-------------|------------|----------------|
+| DTO validation failure | 400 | VALIDATION_ERROR | Field-level details |
+| Invalid credentials | 401 | INVALID_CREDENTIALS | Generic "invalid credentials" |
+| Missing/expired token | 401 | UNAUTHORIZED / TOKEN_EXPIRED | Generic auth failure |
+| Entity not found | 404 | NOT_FOUND | Resource not found |
+| Domain rule violation | 422 | DOMAIN_ERROR | Business-meaningful message |
+| Infrastructure failure | 503 | SERVICE_UNAVAILABLE | Service temporarily unavailable |
+| Unknown/unhandled | 500 | INTERNAL_ERROR | Generic server error |
 
-## Global Exception Filter
+## Standardized Error Response Contract
 
-```typescript
-// http-exception.filter.ts
-@Catch()
-export class HttpExceptionFilter implements ExceptionFilter {
-  catch(exception: unknown, host: ArgumentsHost): void {
-    const ctx = host.switchToHttp();
-    const response = ctx.getResponse();
-    const { correlationId } = asyncLocalStorage.getStore();
+| Field | Type | Always Present | Description |
+|-------|------|---------------|-------------|
+| statusCode | number | Yes | HTTP status code |
+| error | string | Yes | Machine-readable error code |
+| message | string | Yes | Human-readable description |
+| details | array | No | Validation field errors (400 only) |
+| correlationId | string | Yes | Request correlation ID |
+| timestamp | string | Yes | ISO 8601 timestamp |
 
-    const { statusCode, body } = this.mapException(exception, correlationId);
+## Logging Behavior on Errors
 
-    // Log unexpected errors
-    if (statusCode >= 500) {
-      this.logger.error(exception, { correlationId });
-    }
-
-    response.status(statusCode).json(body);
-  }
-}
-```
-
-## Standardized Error Response
-
-```typescript
-// error-response.dto.ts
-export interface ErrorResponse {
-  statusCode: number;
-  error: string;
-  message: string;
-  details?: ValidationDetail[];
-  correlationId: string;
-  timestamp: string;
-}
-```
-
-## Design Rules
-
-- Domain exceptions never reference HTTP concepts.
-- The exception filter is the only component that maps domain errors to HTTP responses.
-- Unexpected errors (500) always log the full stack trace.
-- Client-facing error messages never expose internal details.
-- Every error response includes the correlation ID for traceability.
+| Status Range | Logging |
+|-------------|---------|
+| 4xx | `warn` level — client errors, auth failures |
+| 5xx | `error` level — full stack trace, request context, correlation ID |
 
 ---
 
-# 15. Health Monitoring
+# 15. Health Monitoring Design
 
 ## Endpoints
 
-| Endpoint | Purpose | Auth |
-|----------|---------|------|
-| `GET /health` | Overall application health | Public |
-| `GET /health/ready` | Readiness check (all dependencies up) | Public |
+| Endpoint | Purpose | Authentication | Use Case |
+|----------|---------|---------------|----------|
+| `GET /health` | Liveness probe | Public | Container orchestrator, uptime monitors |
+| `GET /health/ready` | Readiness probe | Public | Load balancer, deployment verification |
 
-## Health Response
+## Health Status Model
+
+| Status | Meaning | HTTP Code |
+|--------|---------|-----------|
+| `healthy` | All dependencies operational | 200 |
+| `degraded` | Non-critical dependency unavailable, platform functional | 200 |
+| `unhealthy` | Critical dependency unavailable, platform non-functional | 503 |
+
+## Dependency Health Checks
+
+| Dependency | Check Method | Timeout | Criticality |
+|------------|-------------|---------|-------------|
+| PostgreSQL | Lightweight query (`SELECT 1`) | 3 seconds | Critical |
+| Redis | `PING` command | 2 seconds | Non-critical |
+
+## Health Response Contract
 
 ```json
 {
-  "status": "healthy",
-  "timestamp": "2026-07-23T10:30:00.000Z",
-  "uptime": 86400,
+  "status": "healthy | degraded | unhealthy",
+  "timestamp": "<ISO-8601>",
+  "uptime": "<seconds>",
   "checks": {
-    "database": { "status": "healthy", "responseTime": 5 },
-    "cache": { "status": "healthy", "responseTime": 2 }
+    "<dependency>": {
+      "status": "healthy | unhealthy",
+      "responseTime": "<milliseconds>",
+      "error": "<message, only if unhealthy>"
+    }
   }
 }
 ```
 
-## Health Check Strategy
+## Degradation Strategy
 
-| Dependency | Check Method | Timeout |
-|------------|-------------|---------|
-| PostgreSQL | `SELECT 1` query | 3 seconds |
-| Redis | `PING` command | 2 seconds |
-
-## Degraded State
-
-If a non-critical dependency is unavailable, health reports `degraded` instead of `unhealthy`. The application continues operating with reduced capabilities.
-
-```json
-{
-  "status": "degraded",
-  "checks": {
-    "database": { "status": "healthy", "responseTime": 5 },
-    "cache": { "status": "unhealthy", "error": "Connection refused" }
-  }
-}
-```
+- If Redis is unavailable: status = `degraded`. Platform continues without caching.
+- If PostgreSQL is unavailable: status = `unhealthy`. Platform cannot serve authenticated requests.
 
 ---
 
-# 16. Configuration Management
+# 16. Configuration Management Design
+
+## Principles
+
+| Principle | Behavior |
+|-----------|----------|
+| Environment-sourced | All configuration comes from environment variables |
+| Validated at startup | Missing or invalid values prevent application boot |
+| Immutable at runtime | Configuration objects are frozen after validation |
+| Typed and injectable | Configuration is available as strongly-typed services via DI |
+| Secure | Secrets never appear in logs, error messages, or API responses |
+
+## Configuration Domains
+
+| Domain | Variables | Purpose |
+|--------|-----------|---------|
+| Application | NODE_ENV, APP_PORT, APP_NAME | General application settings |
+| Database | DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_POOL_SIZE | PostgreSQL connection |
+| Redis | REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_DB | Cache connection |
+| Authentication | JWT_SECRET, JWT_REFRESH_SECRET, JWT_ACCESS_EXPIRES, JWT_REFRESH_EXPIRES | Token generation |
+
+## Startup Sequence
+
+```
+ Environment Variables
+       │
+       ▼
+┌──────────────────────┐
+│ Load raw values       │
+└──────────┬───────────┘
+           │
+           ▼
+┌──────────────────────┐
+│ Instantiate typed     │
+│ config schemas        │
+└──────────┬───────────┘
+           │
+           ▼
+┌──────────────────────┐     ┌────────────────────────┐
+│ Validate constraints  │────▶│ FAIL: Log error, exit  │
+└──────────┬───────────┘     └────────────────────────┘
+           │ PASS
+           ▼
+┌──────────────────────┐
+│ Freeze objects        │
+│ (Object.freeze)       │
+└──────────┬───────────┘
+           │
+           ▼
+┌──────────────────────┐
+│ Register in DI        │
+│ container (global)    │
+└──────────────────────┘
+```
+
+## Defaults and Overrides
+
+| Variable | Default | Required |
+|----------|---------|----------|
+| APP_PORT | 3000 | No |
+| APP_NAME | "athena" | No |
+| DB_POOL_SIZE | 10 | No |
+| JWT_ACCESS_EXPIRES | 900 (15 min) | No |
+| JWT_REFRESH_EXPIRES | 604800 (7 days) | No |
+| All secrets | — | Yes (no defaults for secrets) |
+
+---
+
+# 17. API Documentation Design
 
 ## Approach
 
-Configuration is loaded from environment variables, validated at startup using class-validator decorators, and exposed as strongly-typed injectable services.
+- OpenAPI 3.0 specification auto-generated from controllers and DTOs.
+- Interactive documentation served at a dedicated endpoint.
+- Protected endpoints visually indicate authentication requirements (lock icon).
+- DTOs include example values for easier client integration.
+- Endpoints grouped by module via tags.
 
-## Configuration Schemas
+## Endpoint
 
-```typescript
-// app.config.ts
-export class AppConfig {
-  @IsString()
-  @IsNotEmpty()
-  nodeEnv: string;        // NODE_ENV
+| Path | Purpose | Auth |
+|------|---------|------|
+| `GET /api/docs` | Interactive API documentation | Public |
 
-  @IsNumber()
-  port: number;           // APP_PORT (default: 3000)
+## Behavior
 
-  @IsString()
-  @IsNotEmpty()
-  appName: string;        // APP_NAME (default: "athena")
-}
-```
-
-```typescript
-// database.config.ts
-export class DatabaseConfig {
-  @IsString()
-  host: string;           // DB_HOST
-
-  @IsNumber()
-  port: number;           // DB_PORT
-
-  @IsString()
-  name: string;           // DB_NAME
-
-  @IsString()
-  user: string;           // DB_USER
-
-  @IsString()
-  password: string;       // DB_PASSWORD
-
-  @IsNumber()
-  poolSize: number;       // DB_POOL_SIZE (default: 10)
-}
-```
-
-```typescript
-// auth.config.ts
-export class AuthConfig {
-  @IsString()
-  jwtSecret: string;              // JWT_SECRET
-
-  @IsString()
-  jwtRefreshSecret: string;       // JWT_REFRESH_SECRET
-
-  @IsNumber()
-  accessTokenExpiresIn: number;   // JWT_ACCESS_EXPIRES (seconds)
-
-  @IsNumber()
-  refreshTokenExpiresIn: number;  // JWT_REFRESH_EXPIRES (seconds)
-}
-```
-
-## Startup Behavior
-
-1. Environment variables are loaded.
-2. Configuration classes are instantiated and validated.
-3. If any required value is missing or invalid, the application throws `ConfigurationException` and exits.
-4. Validated configuration objects are frozen (`Object.freeze`) and registered in the DI container.
-5. Configuration values are immutable for the lifetime of the process.
+- Available in all environments.
+- Self-updating — reflects the current state of controllers and DTOs.
+- No runtime performance impact on API endpoints.
+- Serves as the single source of truth for client developers.
 
 ---
 
-# 17. API Documentation
+# 18. Application Bootstrap Design
 
-## Technology
-
-- **Tool**: @nestjs/swagger (OpenAPI 3.0)
-- **Endpoint**: `GET /api/docs`
-
-## Configuration
-
-- Auto-generated from controllers, DTOs, and decorators.
-- Protected endpoints display lock icon indicating authentication requirement.
-- Schema examples are provided in DTOs using `@ApiProperty()` decorators.
-- Tags group endpoints by module (Auth, Health).
-
-## Documentation Behavior
-
-- Available in all environments (dev, staging, production).
-- Does not affect application performance.
-- Updates automatically when endpoints change.
-
----
-
-# 18. Application Bootstrap Sequence
+## Startup Sequence
 
 ```
-main.ts
+Process Start
   │
-  ├── 1. Load environment variables
+  ├─ 1. Load environment variables
   │
-  ├── 2. Create NestJS application
+  ├─ 2. Validate configuration schemas
+  │     └─ FAIL → Log error, exit(1)
   │
-  ├── 3. Validate configuration
-  │       └── Exit if invalid
+  ├─ 3. Create application instance
   │
-  ├── 4. Connect to PostgreSQL
-  │       └── Exit if connection fails
+  ├─ 4. Establish PostgreSQL connection pool
+  │     └─ FAIL → Log error, exit(1)
   │
-  ├── 5. Connect to Redis
-  │       └── Exit if connection fails
+  ├─ 5. Establish Redis connection
+  │     └─ FAIL → Log error, exit(1)
   │
-  ├── 6. Register global pipes
-  │       └── ValidationPipe
+  ├─ 6. Register global middleware pipeline
+  │     ├─ Correlation ID interceptor
+  │     ├─ Logging interceptor
+  │     ├─ Authentication guard (global, with public opt-out)
+  │     ├─ Validation pipe
+  │     └─ Exception filter
   │
-  ├── 7. Register global filters
-  │       └── HttpExceptionFilter
+  ├─ 7. Configure API documentation
   │
-  ├── 8. Register global interceptors
-  │       ├── CorrelationIdInterceptor
-  │       └── LoggingInterceptor
+  ├─ 8. Bind HTTP listener to configured port
   │
-  ├── 9. Configure Swagger
-  │
-  ├── 10. Start HTTP listener
-  │
-  └── 11. Log startup complete
-          └── Port, environment, timestamp
+  └─ 9. Log startup complete (port, environment, timestamp)
 ```
 
-## Startup Failure Behavior
+## Failure Philosophy
 
-If any critical initialization step fails:
-1. The error is logged with full context.
-2. The application exits with a non-zero code.
-3. Docker Compose restart policy handles recovery.
+- **Fail fast**: Any critical initialization failure terminates the process immediately.
+- **Structured failure**: The error is logged with full context before exit.
+- **Recovery delegation**: Docker Compose restart policy handles automatic retry.
+- **No partial state**: The application either starts fully healthy or not at all.
 
----
+## Shutdown Behavior
 
-# 19. Security Considerations
-
-## Authentication Security
-
-| Concern | Mitigation |
-|---------|------------|
-| Password storage | bcrypt with configurable salt rounds (default 12) |
-| Token exposure | Short-lived access tokens (15 min) |
-| Token theft | Refresh tokens have separate secret and longer rotation |
-| Brute force | Rate limiting on auth endpoints (future enhancement) |
-| Secret leakage | Environment variables only; never in source or logs |
-
-## API Security
-
-| Concern | Mitigation |
-|---------|------------|
-| Unauthorized access | JWT guard applied globally; explicit `@Public()` opt-out |
-| Input injection | Whitelist validation strips unexpected fields |
-| Information disclosure | Generic error messages; details only in logs |
-| CORS | Configured per environment |
-| Payload size | Request body size limits |
-
-## Data Isolation
-
-Every authenticated request carries the user's ID in the JWT payload. Repository queries always include the user context as a filter condition, ensuring no cross-user data access at the data layer.
+- On SIGTERM/SIGINT, the application initiates graceful shutdown.
+- In-flight requests are allowed to complete (with a configurable timeout).
+- Database and Redis connections are closed cleanly.
+- A shutdown log entry is emitted.
 
 ---
 
-# 20. Extension Points for Future Modules
+# 19. Security Design
 
-The Backend Foundation is designed to be consumed by all future Athena modules without modification.
+## Defense-in-Depth Layers
 
-## How Future Modules Integrate
+| Layer | Protection | Mechanism |
+|-------|-----------|-----------|
+| Transport | Data in transit | HTTPS (terminated at reverse proxy) |
+| Authentication | Identity verification | JWT with separate access/refresh secrets |
+| Authorization | Resource access control | Global guard + public route opt-out |
+| Input | Injection prevention | Whitelist validation, type coercion disabled |
+| Data | Cross-user isolation | User ID filter on all repository queries |
+| Secrets | Credential protection | Environment variables only; bcrypt for passwords |
+| Output | Information leakage | Generic error messages; sensitive data stripped from logs |
 
-### Adding a New Business Module (e.g., Strategy, Trading)
+## Data Isolation Model
 
-1. Create module directory under `src/modules/{module-name}/`.
-2. Follow the same `domain/`, `application/`, `infrastructure/` structure.
-3. Define ports in the domain layer.
-4. Implement adapters in the infrastructure layer.
-5. Import `DatabaseModule`, `CacheModule`, `LoggerModule` as needed.
-6. Apply `@UseGuards(JwtAuthGuard)` or rely on global guard.
-7. Use `@CurrentUser()` decorator to access authenticated user context.
+```
+ Request with JWT (sub: user-123)
+       │
+       ▼
+┌──────────────────────────────────┐
+│ Auth Guard extracts user context │
+└──────────────┬───────────────────┘
+               │
+               ▼
+┌──────────────────────────────────┐
+│ Controller passes userId to      │
+│ application service              │
+└──────────────┬───────────────────┘
+               │
+               ▼
+┌──────────────────────────────────┐
+│ Repository queries ALWAYS filter │
+│ by userId (WHERE user_id = ?)    │
+└──────────────────────────────────┘
+```
 
-### Extending Authentication (RBAC, MFA)
+Every data-access operation is scoped to the authenticated user. There is no administrative "see all users' data" path in the Backend Foundation.
 
-- Add a `Role` entity and `roles` table.
-- Create `RolesGuard` that reads roles from the JWT payload.
-- Existing `JwtAuthGuard` remains unchanged.
+## Password Security
 
-### Adding Event Bus (Cross-Module Communication)
+| Concern | Strategy |
+|---------|----------|
+| Storage | One-way bcrypt hash with configurable cost factor (default: 12 rounds) |
+| Comparison | Constant-time comparison to prevent timing attacks |
+| Transport | Passwords accepted only over HTTPS, never logged |
+| Complexity | Enforced via DTO validation (minimum 8 characters) |
 
-- Create `EventBusModule` in `common/events/`.
-- Modules publish domain events through an `EventPort`.
-- Subscribers register interest in specific event types.
-- The Backend Foundation provides the infrastructure; modules define events.
+## Future Security Enhancements (Out of Scope for v1)
 
-### Adding Audit Trail
+- Rate limiting on authentication endpoints.
+- Account lockout after repeated failures.
+- Token revocation / blacklisting.
+- RBAC with role-based guards.
+- Multi-factor authentication.
+- CORS per-origin configuration.
 
-- Create `AuditModule` subscribing to domain events.
-- Uses the existing `DatabaseModule` for persistence.
-- Uses the existing `LoggerModule` for structured logging.
+---
 
-### Adding WebSocket Support
+# 20. Extension Points
 
-- Create a WebSocket gateway module.
-- Reuse `JwtAuthGuard` for socket authentication.
-- Leverage existing `CorrelationId` for request tracing.
+The Backend Foundation is the platform layer. Every future Athena module builds upon it without requiring modifications to the foundation itself.
+
+## Integration Pattern for New Modules
+
+```
+┌────────────────────────────────────────────────────────────────┐
+│                     New Business Module                          │
+│                                                                │
+│   1. Define ports (domain/ports/)                              │
+│   2. Implement adapters (infrastructure/adapters/)             │
+│   3. Consume global modules: Database, Cache, Logger, Config   │
+│   4. Protected by global auth guard automatically              │
+│   5. Access user context via CurrentUser decorator             │
+│   6. Follow same domain/application/infrastructure structure   │
+└────────────────────────────────────────────────────────────────┘
+```
+
+## Planned Extension Paths
+
+| Extension | Foundation Impact | Approach |
+|-----------|------------------|----------|
+| RBAC (Role-Based Access Control) | None — additive | Add Role entity, RolesGuard; existing guard unchanged |
+| Event Bus (cross-module) | None — additive | New global EventBusModule in common/; modules publish/subscribe |
+| Audit Trail | None — additive | New AuditModule subscribes to events; uses Database + Logger |
+| WebSocket Gateway | None — additive | New module; reuses auth guard for socket authentication |
+| Multi-factor Authentication | None — additive | Extends auth flow; existing token infrastructure reused |
+| External Identity Providers | Adapter replacement | New adapter implements TokenServicePort for OIDC |
+| Additional Databases | Adapter addition | New connection pool module following same global pattern |
 
 ## Module Boundary Rules
 
-- Modules communicate through well-defined interfaces (ports), never by importing internals.
-- Shared infrastructure lives in `common/` and is imported via NestJS module system.
-- Domain entities from one module are never directly referenced by another module.
-- If cross-module data is needed, it flows through application-layer DTOs or domain events.
+| Rule | Enforcement |
+|------|-------------|
+| Modules never import another module's domain internals | Code review, lint rules |
+| Cross-module communication uses DTOs or domain events | Architectural convention |
+| Shared infrastructure lives in `common/` only | Directory structure |
+| Each module owns its database tables exclusively | No cross-module queries |
+| Global modules are imported once, available everywhere | NestJS @Global decorator |
 
 ---
 
-# 21. Technology Stack Summary
+# 21. Design Decisions
 
-| Layer | Technology | Purpose |
-|-------|-----------|---------|
-| Runtime | Node.js 20+ | JavaScript runtime |
-| Language | TypeScript (strict) | Type safety |
-| Framework | NestJS | Application framework, DI, guards, pipes |
-| ORM | Drizzle ORM | Type-safe SQL, schema management |
-| Database | PostgreSQL 15+ | Primary persistence |
-| Cache | Redis 7+ | Distributed cache |
-| Auth | @nestjs/jwt + Passport | JWT token management |
-| Hashing | bcrypt | Password hashing |
-| Validation | class-validator + class-transformer | DTO validation |
-| Logging | pino | Structured JSON logging |
-| Docs | @nestjs/swagger | OpenAPI documentation |
-| Testing | Jest + Supertest | Unit + E2E tests |
-| Container | Docker + Docker Compose | Development and deployment |
+| # | Decision | Rationale | Alternatives Considered |
+|---|----------|-----------|------------------------|
+| 1 | Symbol-based DI tokens | Type-safe port injection; avoids string-key collisions | String tokens, class-based tokens |
+| 2 | Global auth guard with public opt-out | Secure by default; developers must explicitly expose endpoints | Per-route guard application |
+| 3 | Async-local storage for correlation | No parameter drilling; clean service signatures | Explicit parameter passing, request-scoped providers |
+| 4 | Pino for structured logging | Fastest JSON logger for Node.js; low overhead | Winston, Bunyan |
+| 5 | Separate access/refresh signing secrets | Compromise of one doesn't compromise the other | Single shared secret |
+| 6 | Frozen configuration objects | Guarantees runtime immutability (FR-009) | Getter-only proxies, deep-readonly types |
+| 7 | Repository port per module | Each module owns its persistence contract; no shared repositories | Shared generic repository |
+| 8 | Single global exception filter | One place to maintain error mapping logic | Per-module filters |
+| 9 | Domain exceptions without HTTP semantics | Clean separation; domain doesn't know about HTTP | HTTP-aware exceptions |
+| 10 | Connection pool at startup (fail-fast) | No request served against unhealthy infrastructure | Lazy connection on first query |
+| 11 | Migrations at deploy-time, not startup | Separates concerns; prevents migration race conditions in scaled environments | Auto-migrate on boot |
+| 12 | Cache-aside as default pattern | Simple, explicit, caller controls caching behavior | Write-through for all |
 
 ---
 
-# 22. Design Decisions Summary
+# 22. API Contract Summary
 
-| Decision | Rationale |
-|----------|-----------|
-| Symbol-based DI tokens | Type-safe port injection; avoids string magic |
-| Global JWT guard with @Public() opt-out | Secure by default; explicit public endpoints |
-| AsyncLocalStorage for correlation | No parameter drilling; clean service signatures |
-| Pino for logging | Fast structured JSON; low overhead |
-| Drizzle over Prisma | SQL transparency; lightweight runtime (ADR-005) |
-| Separate access/refresh secrets | Compromise of one doesn't compromise the other |
-| Frozen configuration objects | Runtime immutability guarantees (FR-009) |
-| Repository port per module | Each module owns its persistence contract |
-| Global exception filter | Single point of error normalization |
-| Domain exceptions without HTTP | Clean separation; filter handles HTTP mapping |
+## Authentication Endpoints
+
+| Method | Path | Auth | Request Body | Success Response |
+|--------|------|------|-------------|-----------------|
+| POST | /auth/login | Public | `{ email, password }` | `200 { accessToken, refreshToken }` |
+| POST | /auth/refresh | Public | `{ refreshToken }` | `200 { accessToken, refreshToken }` |
+
+## Health Endpoints
+
+| Method | Path | Auth | Success Response |
+|--------|------|------|-----------------|
+| GET | /health | Public | `200 { status, timestamp, uptime, checks }` |
+| GET | /health/ready | Public | `200 { status, timestamp, checks }` |
+
+## Documentation Endpoint
+
+| Method | Path | Auth | Response |
+|--------|------|------|----------|
+| GET | /api/docs | Public | Interactive OpenAPI UI |
+
+## Standard Response Headers
+
+| Header | Value | Purpose |
+|--------|-------|---------|
+| X-Correlation-Id | UUID | Request tracing across systems |
+| Content-Type | application/json | Response format |
 
 ---
 
@@ -1227,21 +1235,38 @@ The Backend Foundation is designed to be consumed by all future Athena modules w
 
 | Requirement | Design Section |
 |-------------|---------------|
-| FR-001 to FR-006 | §8 Authentication Flow |
-| FR-007 to FR-009 | §16 Configuration Management |
-| FR-010 to FR-011 | §15 Health Monitoring |
-| FR-012 to FR-014 | §12 Logging Strategy |
-| FR-015 to FR-016 | §13 Validation Strategy |
-| FR-017 to FR-018 | §14 Exception Handling |
-| FR-019 to FR-020 | §10 Persistence Strategy, §15 Health Monitoring |
-| FR-021 to FR-022 | §11 Cache Strategy, §15 Health Monitoring |
-| FR-023 to FR-024 | §17 API Documentation |
-| BR-001 to BR-003 | §19 Security (Data Isolation) |
-| BR-004 | §12 Logging Strategy (Correlation ID) |
-| BR-005 | §16 Configuration Management (Immutability) |
-| BR-006 | §19 Security (bcrypt) |
-| BR-007 | §8 Authentication Flow, §9 DI (Global Guard) |
+| FR-001 (authenticate with credentials) | §8 Authentication Design — Login Sequence |
+| FR-002 (issue access token) | §8 Authentication Design — Token Architecture |
+| FR-003 (issue refresh token) | §8 Authentication Design — Token Architecture |
+| FR-004 (reject invalid credentials) | §8 Authentication Design — Login Sequence (failure path) |
+| FR-005 (reject unauthenticated requests) | §8 Protected Route Access Sequence |
+| FR-006 (execute in user context) | §8 Route Protection Strategy, §19 Data Isolation |
+| FR-007 (load config before requests) | §16 Configuration Management, §18 Bootstrap Sequence |
+| FR-008 (prevent startup without config) | §16 Startup Sequence (fail path) |
+| FR-009 (immutable configuration) | §16 Principles (frozen objects) |
+| FR-010 (health endpoints) | §15 Health Monitoring — Endpoints |
+| FR-011 (dependency status in health) | §15 Dependency Health Checks |
+| FR-012 (log every request) | §12 Logging Events (request received/completed) |
+| FR-013 (log unexpected failures) | §12 Logging Events (unexpected error) |
+| FR-014 (correlation identifier) | §12 Correlation ID Propagation |
+| FR-015 (validate before processing) | §13 Validation Layers (Layer 1: DTO) |
+| FR-016 (standardized validation errors) | §13 Validation Error Response Contract |
+| FR-017 (standardized error responses) | §14 Standardized Error Response Contract |
+| FR-018 (record unexpected errors) | §14 Logging Behavior on Errors |
+| FR-019 (persistence connection at startup) | §10 Connection Management, §18 Bootstrap step 4 |
+| FR-020 (persistence in health check) | §15 Dependency Health Checks (PostgreSQL) |
+| FR-021 (cache connection at startup) | §11 Connection Resilience, §18 Bootstrap step 5 |
+| FR-022 (cache in health check) | §15 Dependency Health Checks (Redis) |
+| FR-023 (interactive API docs) | §17 API Documentation Design |
+| FR-024 (auth requirements in docs) | §17 Approach (lock icon on protected endpoints) |
+| BR-001 (request belongs to one user) | §8 Token Payloads (sub claim), §19 Data Isolation |
+| BR-002 (independent workspace) | §19 Data Isolation Model |
+| BR-003 (no cross-user access) | §19 Data Isolation (repository WHERE clause) |
+| BR-004 (every request traceable) | §12 Correlation ID Propagation |
+| BR-005 (config immutable at runtime) | §16 Principles (Object.freeze) |
+| BR-006 (credentials not in plain text) | §19 Password Security (bcrypt) |
+| BR-007 (auth required for protected resources) | §8 Route Protection Strategy |
 
 ---
 
-*End of Technical Design — Backend Foundation Module*
+*End of Technical Design — Backend Foundation Module v2.0*
